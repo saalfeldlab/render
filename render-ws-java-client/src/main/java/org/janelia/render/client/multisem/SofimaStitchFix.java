@@ -26,13 +26,17 @@ import org.janelia.alignment.spec.ListTransformSpec;
 import org.janelia.alignment.spec.ResolvedTileSpecCollection;
 import org.janelia.alignment.spec.TileSpec;
 import org.janelia.alignment.spec.TransformSpec;
+import org.janelia.alignment.transform.StageCreepCorrectionTransform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * The SOFIMA stitch fixes for one slab: restitched layers whose tiles get a replacement for one transform in their
- * transform list (for multi-SEM, the {@code AffineModel2D} after the {@code ExponentialFunctionOffsetTransform}
- * becomes a tile-local {@code DisplacementFieldTransform} followed by a translation).
+ * transform list. For multi-SEM, a tile's transforms are {@code [ExponentialFunctionOffsetTransform,
+ * AffineModel2D]}, or in early layers {@code [ExponentialFunctionOffsetTransform, StageCreepCorrectionTransform,
+ * AffineModel2D]}. Everything after the first transform is replaced by a tile-local
+ * {@code DisplacementFieldTransform} followed by a translation. The stage creep correction goes too, because the
+ * SOFIMA restitching worked on tiles with only the first transform applied, so its field already accounts for creep.
  * <p>
  * The fixes live under a base URI holding a {@code manifest.json} that lists every fixed layer as
  * {@code { "layer": "w61_s077_r00_layer10", "slab": "w61_s077_r00", "layer_z_0based": 10, "render_z_1based": 11 }},
@@ -40,17 +44,22 @@ import org.slf4j.LoggerFactory;
  * replacement spec list.
  * <p>
  * A layer's z is derived like the SOFIMA field's z-slice index: {@code layer_z_0based} counts from the stack's
- * {@code minZ}. Everything about a fix is checked before it is applied (layer z, the transform being replaced and
- * the one before it, and a one-to-one match of tiles and mapping entries), so a mismatch fails the import rather
- * than leaving a partly fixed layer.
+ * {@code minZ}. Everything about a fix is checked before it is applied (layer z, each tile's transform layout, and a
+ * one-to-one match of tiles and mapping entries), so a mismatch fails the import rather than leaving a partly
+ * fixed layer.
+ * <p>
+ * The layout is checked by class rather than with the {@code replaces_transform_index} in transforms.json, since
+ * that index assumes there is no stage creep correction transform.
  */
 public class SofimaStitchFix {
 
-    /** Replacement spec lists for one layer, keyed by tile image URL, plus where they go in the transform list. */
+    /**
+     * Replacement spec lists for one layer, keyed by tile image URL, plus the classes of the transform that is kept
+     * (the tile's first) and of the transform that must be its last (replaced along with any creep correction).
+     */
     private record LayerFix(String layerName,
-                            int replacedIndex,
                             String replacedClassName,
-                            String precedingClassName,
+                            String firstClassName,
                             Map<String, List<TransformSpec>> imageUrlToSpecs) {
     }
 
@@ -164,9 +173,10 @@ public class SofimaStitchFix {
             }
             unusedImageUrls.remove(imageUrl);
 
-            final String transformProblem = findTransformProblem(tileSpec, layerFix);
-            if (transformProblem != null) {
-                problems.add(transformProblem);
+            if (! hasExpectedLayout(tileSpec.getTransforms(), layerFix)) {
+                problems.add("tile " + tileSpec.getTileId() + " transforms " + describe(tileSpec.getTransforms()) +
+                             " are not [" + layerFix.firstClassName() + ", (" + STAGE_CREEP_CLASS_NAME + ")*, " +
+                             layerFix.replacedClassName() + "]");
                 continue;
             }
             tileToSpecs.put(tileSpec, replacementSpecs);
@@ -179,32 +189,53 @@ public class SofimaStitchFix {
                     " problem(s), the first are: " + problems.subList(0, Math.min(5, problems.size())));
         }
 
-        tileToSpecs.forEach((tileSpec, replacementSpecs) -> replaceTransform(tileSpec,
-                                                                             layerFix.replacedIndex(),
-                                                                             replacementSpecs));
+        // count the tiles that lose a creep correction, so the log shows how many had one
+        int creepCorrectedTileCount = 0;
+        for (final Map.Entry<TileSpec, List<TransformSpec>> entry : tileToSpecs.entrySet()) {
+            final TileSpec tileSpec = entry.getKey();
+            if (tileSpec.getTransforms().size() > 2) {
+                creepCorrectedTileCount++;
+            }
+            replaceAllButFirstTransform(tileSpec, entry.getValue());
+        }
 
-        LOG.info("apply: replaced transform {} of {} tiles in z {} with stitch fix {}",
-                 layerFix.replacedIndex(), tileToSpecs.size(), z, layerFix.layerName());
+        LOG.info("apply: replaced all but the first transform of {} tiles ({} with stage creep correction) " +
+                 "in z {} with stitch fix {}",
+                 tileToSpecs.size(), creepCorrectedTileCount, z, layerFix.layerName());
     }
 
-    /** @return a description of why the tile's transforms can't take the fix, or null if they can. */
-    private static String findTransformProblem(final TileSpec tileSpec,
-                                               final LayerFix layerFix) {
-        final ListTransformSpec transforms = tileSpec.getTransforms();
-        final int index = layerFix.replacedIndex();
-        if ((transforms == null) || (transforms.size() <= index)) {
-            return "tile " + tileSpec.getTileId() + " has fewer than " + (index + 1) + " transforms";
+    /**
+     * @return true if the transforms are the kept first transform, any number of stage creep corrections, and the
+     *         replaced transform last.
+     */
+    private static boolean hasExpectedLayout(final ListTransformSpec transforms,
+                                             final LayerFix layerFix) {
+        if ((transforms == null) || (transforms.size() < 2)) {
+            return false;
         }
-        if (isNotA(transforms.getSpec(index), layerFix.replacedClassName())) {
-            return "tile " + tileSpec.getTileId() + " transform " + index + " is not a " +
-                   layerFix.replacedClassName();
+        final int lastIndex = transforms.size() - 1;
+        if (isNotA(transforms.getSpec(0), layerFix.firstClassName()) ||
+            isNotA(transforms.getSpec(lastIndex), layerFix.replacedClassName())) {
+            return false;
         }
-        if ((layerFix.precedingClassName() != null) &&
-            ((index == 0) || isNotA(transforms.getSpec(index - 1), layerFix.precedingClassName()))) {
-            return "tile " + tileSpec.getTileId() + " transform " + (index - 1) + " is not a " +
-                   layerFix.precedingClassName();
+        for (int i = 1; i < lastIndex; i++) {
+            if (isNotA(transforms.getSpec(i), STAGE_CREEP_CLASS_NAME)) {
+                return false;
+            }
         }
-        return null;
+        return true;
+    }
+
+    /** @return the class names of the transforms (or kind of spec for a non-leaf), e.g. for error messages. */
+    private static String describe(final ListTransformSpec transforms) {
+        if (transforms == null) {
+            return "[]";
+        }
+        return transforms.toUtilList().stream()
+                .map(spec -> (spec instanceof LeafTransformSpec) ?
+                             ((LeafTransformSpec) spec).getClassName() : spec.getClass().getSimpleName())
+                .toList()
+                .toString();
     }
 
     /** @return true unless the spec is a leaf for the specified transform class. */
@@ -213,15 +244,12 @@ public class SofimaStitchFix {
         return ! ((spec instanceof LeafTransformSpec) && className.equals(((LeafTransformSpec) spec).getClassName()));
     }
 
-    private static void replaceTransform(final TileSpec tileSpec,
-                                         final int index,
-                                         final List<TransformSpec> replacementSpecs) {
+    private static void replaceAllButFirstTransform(final TileSpec tileSpec,
+                                                    final List<TransformSpec> replacementSpecs) {
         final ListTransformSpec transforms = tileSpec.getTransforms();
-        final List<TransformSpec> specs = transforms.toUtilList();
         final ListTransformSpec fixedTransforms = new ListTransformSpec(transforms.getId(), transforms.getMetaData());
-        fixedTransforms.addAllSpecs(specs.subList(0, index));
+        fixedTransforms.addSpec(transforms.getSpec(0));
         fixedTransforms.addAllSpecs(replacementSpecs);
-        fixedTransforms.addAllSpecs(specs.subList(index + 1, specs.size()));
         tileSpec.setTransforms(fixedTransforms);
     }
 
@@ -242,11 +270,10 @@ public class SofimaStitchFix {
                     " but the manifest lists it for slab " + slab + " layer_z_0based " + layerZ0);
         }
 
-        final int replacedIndex = requiredInt(layerJson, "replaces_transform_index", transformsUri);
+        // replaces_transform_index is not used (see class comment), and keep_preceding_transform names the kept
+        // first transform, which is right before the replaced one only for tiles without creep correction
         final String replacedClassName = requiredText(layerJson, "replaces_transform_class", transformsUri);
-        final JsonNode precedingNode = layerJson.get("keep_preceding_transform");
-        final String precedingClassName = (precedingNode == null) || precedingNode.isNull() ?
-                                          null : precedingNode.asText();
+        final String firstClassName = requiredText(layerJson, "keep_preceding_transform", transformsUri);
 
         final Map<String, List<TransformSpec>> imageUrlToSpecs = new HashMap<>();
         final JsonNode tiles = requiredNode(layerJson, "tiles", transformsUri);
@@ -271,7 +298,7 @@ public class SofimaStitchFix {
 
         LOG.info("loadLayerFix: loaded {} tile replacement(s) from {}", imageUrlToSpecs.size(), transformsUri);
 
-        return new LayerFix(layerName, replacedIndex, replacedClassName, precedingClassName, imageUrlToSpecs);
+        return new LayerFix(layerName, replacedClassName, firstClassName, imageUrlToSpecs);
     }
 
     /**
@@ -336,6 +363,9 @@ public class SofimaStitchFix {
             throw new IllegalArgumentException("failed to read " + uri, e);
         }
     }
+
+    /** Stage creep correction is replaced along with the affine, since the restitching did not apply it. */
+    private static final String STAGE_CREEP_CLASS_NAME = StageCreepCorrectionTransform.class.getName();
 
     private static final Logger LOG = LoggerFactory.getLogger(SofimaStitchFix.class);
 }
