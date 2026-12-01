@@ -38,16 +38,27 @@ public class SofimaParameters
                           "(e.g. _sofima)")
     public String targetStackSuffix;
 
+    @Parameter(
+            names = "--stitchFixUri",
+            description = "URI of the directory containing SOFIMA stitch fixes for restitched layers: a " +
+                          "manifest.json listing the fixed layers and one <slab>_layer<zz>/transforms.json per " +
+                          "layer (e.g. gs://janelia-spark-test/SOFIMA/stitch_fix_261130).  Each tile in a " +
+                          "fixed layer has a transform replaced before the displacement field is added.  " +
+                          "Omit if there are no stitch fixes")
+    public String stitchFixUri;
+
     public SofimaParameters() {
-        this(null, null, null);
+        this(null, null, null, null);
     }
 
     public SofimaParameters(final String sofimaFieldUri,
                             final Double scale,
-                            final String targetStackSuffix) {
+                            final String targetStackSuffix,
+                            final String stitchFixUri) {
         this.sofimaFieldUri = sofimaFieldUri;
         this.scale = scale;
         this.targetStackSuffix = targetStackSuffix;
+        this.stitchFixUri = stitchFixUri;
     }
 
     public Double getScale() {
@@ -73,16 +84,33 @@ public class SofimaParameters
      */
     public String getFieldUriForStack(final String stack)
             throws IllegalArgumentException {
+        // trim any trailing slashes so that a configured uri with or without one works the same way
+        return sofimaFieldUri.replaceAll("/+$", "") + "/" + getSlabForStack(stack);
+    }
+
+    /** @return true if stitch fixes should be applied before the displacement field is added. */
+    public boolean hasStitchFixUri() {
+        return (stitchFixUri != null) && (! stitchFixUri.trim().isEmpty());
+    }
+
+    /**
+     * @param  stack  name of the source stack (e.g. w61_s070_r00_gc_icc_par_asoi_3d).
+     *
+     * @return the slab name at the start of the specified stack name (e.g. w61_s070_r00).
+     *
+     * @throws IllegalArgumentException
+     *   if the stack name does not start with a slab name.
+     */
+    public static String getSlabForStack(final String stack)
+            throws IllegalArgumentException {
 
         final Matcher matcher = SLAB_PATTERN.matcher(stack);
         if (! matcher.find()) {
             throw new IllegalArgumentException(
-                    "cannot derive a SOFIMA field container from stack '" + stack +
-                    "' because the stack name does not start with a slab name (e.g. w61_s070_r00)");
+                    "cannot derive a slab name from stack '" + stack +
+                    "' because the stack name does not start with one (e.g. w61_s070_r00)");
         }
-
-        // trim any trailing slashes so that a configured uri with or without one works the same way
-        return sofimaFieldUri.replaceAll("/+$", "") + "/" + matcher.group(1);
+        return matcher.group(1);
     }
 
     /**
@@ -109,6 +137,7 @@ public class SofimaParameters
     @Override
     public String toString() {
         return "{sofimaFieldUri='" + sofimaFieldUri + "', scale=" + scale +
-               ", targetStackSuffix='" + targetStackSuffix + "'}";
+               ", targetStackSuffix='" + targetStackSuffix +
+               "', stitchFixUri='" + stitchFixUri + "'}";
     }
 }
