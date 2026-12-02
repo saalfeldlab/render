@@ -174,7 +174,12 @@ public class SofimaStitchFix {
                 problems.add("tile " + tileSpec.getTileId() + " (" + imageUrl + ") has no replacement");
                 continue;
             }
-            unusedImageUrls.remove(imageUrl);
+            // the replacement exists, so failing to remove it means an earlier tile with the same image used it
+            if (! unusedImageUrls.remove(imageUrl)) {
+                problems.add("tile " + tileSpec.getTileId() + " has the same image as another tile (" + imageUrl +
+                             "), so the replacement for it matches more than one tile");
+                continue;
+            }
 
             if (! hasExpectedLayout(tileSpec.getTransforms(), layerFix)) {
                 problems.add("tile " + tileSpec.getTileId() + " transforms " + describe(tileSpec.getTransforms()) +
