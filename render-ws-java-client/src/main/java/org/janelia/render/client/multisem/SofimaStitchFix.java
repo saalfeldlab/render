@@ -181,6 +181,18 @@ public class SofimaStitchFix {
                 continue;
             }
 
+            // getResolvedTiles resolves references but does not flatten them, so flatten first for the layout
+            // check (and the replacement) to see the effective leaf transforms.  Changing the tile here is safe even
+            // if the layer is rejected below, because a rejected layer fails the import before anything is saved.
+            try {
+                if (tileSpec.getTransforms() != null) {
+                    tileSpec.flattenTransforms();
+                }
+            } catch (final IllegalStateException e) {
+                problems.add("tile " + tileSpec.getTileId() + " transforms cannot be flattened: " + e.getMessage());
+                continue;
+            }
+
             if (! hasExpectedLayout(tileSpec.getTransforms(), layerFix)) {
                 problems.add("tile " + tileSpec.getTileId() + " transforms " + describe(tileSpec.getTransforms()) +
                              " are not [" + layerFix.firstClassName() + ", (" + STAGE_CREEP_CLASS_NAME + ")*, " +
