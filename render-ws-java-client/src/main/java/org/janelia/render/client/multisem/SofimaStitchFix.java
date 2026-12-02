@@ -20,12 +20,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import mpicbg.trakem2.transform.AffineModel2D;
+
 import org.janelia.alignment.json.JsonUtils;
 import org.janelia.alignment.spec.LeafTransformSpec;
 import org.janelia.alignment.spec.ListTransformSpec;
 import org.janelia.alignment.spec.ResolvedTileSpecCollection;
 import org.janelia.alignment.spec.TileSpec;
 import org.janelia.alignment.spec.TransformSpec;
+import org.janelia.alignment.transform.DisplacementFieldTransform;
 import org.janelia.alignment.transform.StageCreepCorrectionTransform;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -280,13 +283,22 @@ public class SofimaStitchFix {
         for (final Iterator<Map.Entry<String, JsonNode>> it = tiles.fields(); it.hasNext(); ) {
             final Map.Entry<String, JsonNode> entry = it.next();
             final JsonNode specList = requiredNode(entry.getValue(), "specList", transformsUri);
+            final TransformSpec[] specs;
             try {
-                final TransformSpec[] specs = JsonUtils.MAPPER.treeToValue(specList, TransformSpec[].class);
-                imageUrlToSpecs.put(entry.getKey(), Arrays.asList(specs));
+                specs = JsonUtils.MAPPER.treeToValue(specList, TransformSpec[].class);
             } catch (final IOException e) {
                 throw new IllegalArgumentException(
                         "failed to parse specList for " + entry.getKey() + " in " + transformsUri, e);
             }
+            // the replacement removes the tile's affine (and any creep correction), so anything other than the
+            // stitch fix field plus its placing affine (e.g. an empty list) would leave the tile misplaced
+            if ((specs == null) || (specs.length != 2) ||
+                isNotA(specs[0], DISPLACEMENT_FIELD_CLASS_NAME) || isNotA(specs[1], AFFINE_CLASS_NAME)) {
+                throw new IllegalArgumentException(
+                        "specList for " + entry.getKey() + " in " + transformsUri + " is not [" +
+                        DISPLACEMENT_FIELD_CLASS_NAME + ", " + AFFINE_CLASS_NAME + "]");
+            }
+            imageUrlToSpecs.put(entry.getKey(), Arrays.asList(specs));
         }
 
         final JsonNode numTiles = layerJson.get("num_tiles");
@@ -366,6 +378,10 @@ public class SofimaStitchFix {
 
     /** Stage creep correction is replaced along with the affine, since the restitching did not apply it. */
     private static final String STAGE_CREEP_CLASS_NAME = StageCreepCorrectionTransform.class.getName();
+
+    /** Classes of the two replacement specs: the tile-local stitch fix field and the affine that places it. */
+    private static final String DISPLACEMENT_FIELD_CLASS_NAME = DisplacementFieldTransform.class.getName();
+    private static final String AFFINE_CLASS_NAME = AffineModel2D.class.getName();
 
     private static final Logger LOG = LoggerFactory.getLogger(SofimaStitchFix.class);
 }
