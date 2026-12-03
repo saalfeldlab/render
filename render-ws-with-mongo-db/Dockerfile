@@ -85,12 +85,15 @@ RUN if [ -n "${CORS_ALLOWED_ORIGINS}" ]; then \
         ./render-ws/src/main/webapp/WEB-INF/web.xml; \
     fi
 
-# 4. Build only the render-app and render-ws modules and skip tests
-RUN { echo 'JAVA_HOME="$(readlink -m ./deploy/*jdk*)"'; } >> ~/.mavenrc  && \
-    mvn --version; mvn --batch-mode --projects ".,render-app,render-ws" -Dproject.build.sourceEncoding=UTF-8 -Dmaven.test.skip package
-
+# 4. Build only the render-app and render-ws modules and skip tests, then
 # 5. Deploy Web Service and remove all unneeded source and build artifacts
 #    leaving only render/deploy and render/startup_mongodb_and_jetty.sh
+#
+#    The build and the removal must be in the same RUN.  Files removed by a later RUN are only hidden,
+#    they stay in the earlier layer and so in the image, where vulnerability scanners find them.  This
+#    matters for /root/.m2, which holds every library and maven plugin dependency downloaded by the build
+#    (e.g. an old log4j-core pulled in by a plugin, since pom-scijava's managed versions only apply to
+#    project dependencies), and for the exploded render-ws/target webapp directory.
 #
 #    The neuroglancer build is deployed as its own webapp next to render-ws.war so that it is served
 #    from http://<host>:8080/ng/ .  Serving it from the same origin as http://<host>:8080/render-ws/v1/
@@ -98,7 +101,10 @@ RUN { echo 'JAVA_HOME="$(readlink -m ./deploy/*jdk*)"'; } >> ~/.mavenrc  && \
 #    reading render data over plain http.
 #
 #    NOTE: the ng copy must happen before the rm -rf below removes the render-ws-with-mongo-db directory.
-RUN cp render-ws/target/render-ws-*.war deploy/jetty_base/webapps/render-ws.war && \
+RUN { echo 'JAVA_HOME="$(readlink -m ./deploy/*jdk*)"'; } >> ~/.mavenrc  && \
+    mvn --version && \
+    mvn --batch-mode --projects ".,render-app,render-ws" -Dproject.build.sourceEncoding=UTF-8 -Dmaven.test.skip package && \
+    cp render-ws/target/render-ws-*.war deploy/jetty_base/webapps/render-ws.war && \
     cp -r ./render-ws-with-mongo-db/ng deploy/jetty_base/webapps/ng && \
     rm -rf .[dgi]* Dockerfile LICENSE README.md docker-build-and-push.sh docs examples pom.xml \
     render-app render-ws render-ws-java-client render-ws-spark-client render-ws-with-mongo-db trakem2-scripts \
