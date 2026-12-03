@@ -57,6 +57,14 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <dependency>
+                <!-- Overrides the 3.4.2.Final from resteasy-bom, whose embedded pom.xml declares a (test scoped)
+                     log4j-core 2.11.2 dependency that VM vulnerability scanners report as CVE-2021-45046.
+                     The 3.6.x pom declares log4j 2.25.x.  Explicit entries take precedence over imported boms. -->
+                <groupId>org.jboss.logging</groupId>
+                <artifactId>jboss-logging</artifactId>
+                <version>${jboss-logging.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
     
@@ -264,6 +272,7 @@
 
     <properties>
         <resteasy.version>4.7.9.Final</resteasy.version>
+        <jboss-logging.version>3.6.3.Final</jboss-logging.version>
         <jetty.version>10.0.26</jetty.version> <!-- NOTE: jetty version should be kept in sync with values in render/Dockerfile and render/render-ws/src/main/scripts/install.sh -->
         <mongodb.driver.version>4.4.1</mongodb.driver.version>
         <license.licenseName>gpl_v2</license.licenseName>
