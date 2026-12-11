@@ -347,7 +347,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 		{
 			try
 			{
-				currentTile = solveItem.groupedTileToTiles().get(groupedTile).get(0);
+				currentTile = solveItem.groupedTileToTiles().get(groupedTile).getFirst();
 				final int z = (int)Math.round(
 								solveItem.blockData().rtsc().getTileSpec(solveItem.tileToIdMap().get(currentTile)).getZ());
 
@@ -364,7 +364,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 		final ArrayList<Integer> allZ = new ArrayList<>(zToGroupedTileList.keySet());
 		Collections.sort(allZ);
 
-		final AlignmentModel model = (AlignmentModel) zToGroupedTileList.get(allZ.get(0)).get(0).getModel();
+		final AlignmentModel model = (AlignmentModel) zToGroupedTileList.get(allZ.getFirst()).getFirst().getModel();
 		final Model<?> regularizer = model.getModel(AlignmentModelType.REGULARIZATION.name());
 
 		if (regularizer instanceof ConstantAffineModel2D) {
@@ -400,7 +400,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 				final List<Tile<M>> imageTiles = solveItem.groupedTileToTiles().get(groupedTile);
 
 				if (imageTiles.size() > 1) {
-					LOG.debug("assignConstantAffineModel: z={} grouped tile [{}] contains {} image tiles.",
+					LOG.trace("assignConstantAffineModel: z={} grouped tile [{}] contains {} image tiles.",
 							  z, groupedTile, imageTiles.size());
 				}
 
@@ -473,7 +473,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 				final List<Tile<M>> imageTiles = solveItem.groupedTileToTiles().get(groupedTile);
 
 				if (groupedTiles.size() > 1) {
-					LOG.debug("assignStabilizingAffineModel: z={} grouped tile [{}] contains {} image tiles.",
+					LOG.trace("assignStabilizingAffineModel: z={} grouped tile [{}] contains {} image tiles.",
 							  z, groupedTile, imageTiles.size());
 				}
 
@@ -693,9 +693,9 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 						solveItem.groupedTileToTiles().putIfAbsent( groupedTile, new ArrayList<>() );
 						solveItem.groupedTileToTiles().get( groupedTile ).add( solveItem.idToTileMap().get( tileId ) );
 
-						if (LOG.isDebugEnabled()) {
-							LOG.debug("stitchSectionsAndCreateGroupedTiles: block {}: TileId {} Model=     {}", blockData, tileId, affine);
-							LOG.debug("stitchSectionsAndCreateGroupedTiles: block {}: TileId {} prev Model={}", blockData, tileId, solveItem.idToPreviousModel().get(tileId));
+						if (LOG.isTraceEnabled()) {
+							LOG.trace("stitchSectionsAndCreateGroupedTiles: block {}: TileId {} Model=     {}", blockData, tileId, affine);
+							LOG.trace("stitchSectionsAndCreateGroupedTiles: block {}: TileId {} prev Model={}", blockData, tileId, solveItem.idToPreviousModel().get(tileId));
 						}
 					}
 
@@ -733,7 +733,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 					solveItem.groupedTileToTiles().putIfAbsent( groupedTile, new ArrayList<>() );
 					solveItem.groupedTileToTiles().get( groupedTile ).add( solveItem.idToTileMap().get( tileId ) );
 
-					LOG.debug("stitchSectionsAndCreateGroupedTiles: block {}: Single TileId {}", blockData, tileId);
+					LOG.trace("stitchSectionsAndCreateGroupedTiles: block {}: Single TileId {}", blockData, tileId);
 				}
 			}
 		}
@@ -748,10 +748,10 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 		} else {
 			// log error in worker thread before throwing exception that will get logged in main/driver thread
 			final String errorMsg = "inconsistent tileIds for block " + blockData.toDetailsString() +
-									", check block tile/match filtering, block only tileIds are " +
-									blockOnlyTileIds.stream().sorted().collect(Collectors.toList()) +
-									", solveItem only tileIds are " +
-									solveItemOnlyTileIds.stream().sorted().collect(Collectors.toList());
+                                    ", check block tile/match filtering, block only tileIds are " +
+                                    blockOnlyTileIds.stream().sorted().toList() +
+                                    ", solveItem only tileIds are " +
+                                    solveItemOnlyTileIds.stream().sorted().toList();
 			LOG.error("stitchSectionsAndCreateGroupedTiles: exit, {}", errorMsg);
 
 			throw new IllegalStateException(errorMsg);
@@ -802,7 +802,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 		{
 			solveItems.add( inputSolveItem );
 
-			LOG.info("splitSolveItem: block {}: Graph 0 has {} tiles.", blockData, graphs.get(0).size());
+			LOG.info("splitSolveItem: block {}: Graph 0 has {} tiles.", blockData, graphs.getFirst().size());
 		}
 		else
 		{
@@ -965,7 +965,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 			stitchingModel.preConcatenate(groupModel);
 			blockResults.recordModel(tileId, stitchingModel);
 
-			LOG.debug("solve: block {}: grouped model for tile {} is {}, final model is {}",
+			LOG.trace("solve: block {}: grouped model for tile {} is {}, final model is {}",
 					  blockData, tileId, groupModel, stitchingModel);
 		}
 	}
@@ -987,7 +987,7 @@ public class AffineAlignBlockWorker<M extends Model<M> & Affine2D<M>, S extends 
 		try {
 			final Map<Tile<?>, Integer> tileToZ = new HashMap<>();
 			for (final Tile<?> tile : tileConfig.getTiles()) {
-				final Tile<?> firstTile = solveItem.groupedTileToTiles().get(tile).get(0);
+				final Tile<?> firstTile = solveItem.groupedTileToTiles().get(tile).getFirst();
 				final String firstTileId = solveItem.tileToIdMap().get(firstTile);
 				final int z = (int) Math.round(solveItem.blockData().rtsc().getTileIdToSpecMap().get(firstTileId).getZ());
 				tileToZ.put(tile, z);
